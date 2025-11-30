@@ -1,0 +1,1109 @@
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title": "AI Test Generator API",
+        "description": "RESTful API for generating unit tests from code files using AI (Gemini)",
+        "contact": {
+            "email": "support@aitestgen.com"
+        },
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "http://localhost:8000",
+            "description": "API Server"
+        }
+    ],
+    "paths": {
+        "/api/auth/register": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Register a new user",
+                "description": "Creates a new user account and assigns free plan",
+                "operationId": "c7bb21a0d87049e161b8e4c9b0d909f2",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "name",
+                                    "email",
+                                    "password",
+                                    "password_confirmation"
+                                ],
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "example": "John Doe"
+                                    },
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "example": "john@example.com"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "example": "password123"
+                                    },
+                                    "password_confirmation": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "example": "password123"
+                                    },
+                                    "phone_number": {
+                                        "type": "string",
+                                        "example": "+1234567890",
+                                        "nullable": true
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "User registered successfully",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "user": {
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer",
+                                                    "example": 1
+                                                },
+                                                "name": {
+                                                    "type": "string",
+                                                    "example": "John Doe"
+                                                },
+                                                "email": {
+                                                    "type": "string",
+                                                    "example": "john@example.com"
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        "token": {
+                                            "type": "string",
+                                            "example": "1|abc123xyz..."
+                                        },
+                                        "plan": {
+                                            "properties": {
+                                                "name": {
+                                                    "type": "string",
+                                                    "example": "Free Plan"
+                                                },
+                                                "max_files": {
+                                                    "type": "integer",
+                                                    "example": 10
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation error"
+                    }
+                }
+            }
+        },
+        "/api/auth/login": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Login user",
+                "description": "Authenticates user and returns access token",
+                "operationId": "dd51a484b7fa0f97c7680fdbde14cf5f",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "email",
+                                    "password"
+                                ],
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "example": "john@example.com"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "example": "password123"
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Login successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "user": {
+                                            "type": "object"
+                                        },
+                                        "token": {
+                                            "type": "string"
+                                        },
+                                        "token_type": {
+                                            "type": "string",
+                                            "example": "Bearer"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid credentials"
+                    }
+                }
+            }
+        },
+        "/api/auth/me": {
+            "get": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Get authenticated user",
+                "description": "Returns current authenticated user details with plan and subscription",
+                "operationId": "b5de204f5e452ef51327c691aa99e77c",
+                "responses": {
+                    "200": {
+                        "description": "User details",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "user": {
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer"
+                                                },
+                                                "name": {
+                                                    "type": "string"
+                                                },
+                                                "email": {
+                                                    "type": "string"
+                                                },
+                                                "plan": {
+                                                    "type": "object"
+                                                },
+                                                "subscription": {
+                                                    "type": "object"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/auth/logout": {
+            "post": {
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Logout user",
+                "description": "Revokes current access token",
+                "operationId": "df9bdc6c7a6d9f20b983526b2ec0f698",
+                "responses": {
+                    "200": {
+                        "description": "Logout successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "Logged out successfully"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthenticated"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/billing/plans": {
+            "get": {
+                "tags": [
+                    "Billing"
+                ],
+                "summary": "List available plans",
+                "description": "Get list of all active subscription plans",
+                "operationId": "8483259e8eb0bd5c7bdbc3b346210182",
+                "responses": {
+                    "200": {
+                        "description": "Plans list",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "properties": {
+                                            "id": {
+                                                "type": "integer"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "price": {
+                                                "type": "number"
+                                            },
+                                            "files_limit": {
+                                                "type": "integer"
+                                            },
+                                            "functions_limit": {
+                                                "type": "integer"
+                                            }
+                                        },
+                                        "type": "object"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/billing/subscribe": {
+            "post": {
+                "tags": [
+                    "Billing"
+                ],
+                "summary": "Subscribe to a plan",
+                "description": "Create Stripe checkout session for plan subscription",
+                "operationId": "5a8d8d87da2190bb603604ec497bf635",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "plan_id"
+                                ],
+                                "properties": {
+                                    "plan_id": {
+                                        "type": "integer",
+                                        "example": 2
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Checkout session created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "checkout_url": {
+                                            "type": "string"
+                                        },
+                                        "session_id": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Cannot downgrade to free plan"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/billing/cancel": {
+            "post": {
+                "tags": [
+                    "Billing"
+                ],
+                "summary": "Cancel subscription",
+                "description": "Cancel active subscription (effective at period end)",
+                "operationId": "adb22729136ecd422b8450adf73a8331",
+                "responses": {
+                    "200": {
+                        "description": "Subscription cancelled",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "subscription": {
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "No active subscription"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/billing/usage": {
+            "get": {
+                "tags": [
+                    "Billing"
+                ],
+                "summary": "Get usage statistics",
+                "description": "Get current plan usage (files and functions used)",
+                "operationId": "5a749c945c83a3930bac48d5814ac3ef",
+                "responses": {
+                    "200": {
+                        "description": "Usage statistics",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "plan": {
+                                            "type": "object"
+                                        },
+                                        "usage": {
+                                            "properties": {
+                                                "files_used": {
+                                                    "type": "integer"
+                                                },
+                                                "files_limit": {
+                                                    "type": "integer"
+                                                },
+                                                "functions_used": {
+                                                    "type": "integer"
+                                                },
+                                                "functions_limit": {
+                                                    "type": "integer"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/files/upload": {
+            "post": {
+                "tags": [
+                    "File Management"
+                ],
+                "summary": "Upload a code file",
+                "description": "Upload a code file for test generation (max 5MB). Supports PHP, JavaScript, TypeScript",
+                "operationId": "df81c005643f626c399f24bf22fc4976",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "required": [
+                                    "file"
+                                ],
+                                "properties": {
+                                    "file": {
+                                        "description": "Code file to upload",
+                                        "type": "file"
+                                    },
+                                    "language": {
+                                        "description": "Optional: specify language",
+                                        "type": "string",
+                                        "enum": [
+                                            "php",
+                                            "javascript",
+                                            "typescript"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "File uploaded successfully",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "file": {
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer"
+                                                },
+                                                "original_name": {
+                                                    "type": "string"
+                                                },
+                                                "language": {
+                                                    "type": "string"
+                                                },
+                                                "estimated_functions": {
+                                                    "type": "integer"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "File limit reached"
+                    },
+                    "422": {
+                        "description": "Unsupported file type or validation error"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/files": {
+            "get": {
+                "tags": [
+                    "File Management"
+                ],
+                "summary": "List uploaded files",
+                "description": "Get list of files uploaded by authenticated user",
+                "operationId": "e10b0488a5f18d7e37abe6179ddc1c47",
+                "responses": {
+                    "200": {
+                        "description": "Files list",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "files": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/files/{id}": {
+            "get": {
+                "tags": [
+                    "File Management"
+                ],
+                "summary": "Get file details",
+                "description": "Get details of a specific uploaded file",
+                "operationId": "62306b908f04ec9daf88b6050dd06c2b",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "File details"
+                    },
+                    "404": {
+                        "description": "File not found"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "File Management"
+                ],
+                "summary": "Delete file",
+                "description": "Delete an uploaded file and its generated tests",
+                "operationId": "1c02c031f14f2345ffd9258c81c83267",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "File deleted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "File not found"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/system/health": {
+            "get": {
+                "tags": [
+                    "System"
+                ],
+                "summary": "System health check",
+                "description": "Get the health status of all system components (DB, Redis, LLM, Storage)",
+                "operationId": "5393bec2e746d4848b2e9f0d429fafc7",
+                "responses": {
+                    "200": {
+                        "description": "System healthy or degraded",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "healthy",
+                                                "degraded",
+                                                "unhealthy"
+                                            ]
+                                        },
+                                        "services": {
+                                            "properties": {
+                                                "database": {
+                                                    "type": "string"
+                                                },
+                                                "redis": {
+                                                    "type": "string"
+                                                },
+                                                "llm": {
+                                                    "type": "string"
+                                                },
+                                                "storage": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "System unhealthy"
+                    }
+                }
+            }
+        },
+        "/api/system/models": {
+            "get": {
+                "tags": [
+                    "System"
+                ],
+                "summary": "List available AI models",
+                "description": "Get list of available LLM models and supported languages/frameworks",
+                "operationId": "afb8a25ff30fe472f2d6d786ea9b0a35",
+                "responses": {
+                    "200": {
+                        "description": "Models and languages list",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "available_models": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object"
+                                            }
+                                        },
+                                        "supported_languages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tests/generate": {
+            "post": {
+                "tags": [
+                    "Test Generation"
+                ],
+                "summary": "Generate tests for uploaded file",
+                "description": "Queue a background job to generate unit tests using AI",
+                "operationId": "991a39ec8e25c88bd4c2d2e99f32b6a8",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "file_id"
+                                ],
+                                "properties": {
+                                    "file_id": {
+                                        "type": "integer",
+                                        "example": 1
+                                    },
+                                    "framework": {
+                                        "type": "string",
+                                        "enum": [
+                                            "phpunit",
+                                            "pest",
+                                            "jest",
+                                            "mocha",
+                                            "vitest"
+                                        ]
+                                    },
+                                    "test_type": {
+                                        "type": "string",
+                                        "enum": [
+                                            "unit",
+                                            "integration"
+                                        ],
+                                        "example": "unit"
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Test generation job created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "job": {
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer"
+                                                },
+                                                "status": {
+                                                    "type": "string",
+                                                    "example": "pending"
+                                                }
+                                            },
+                                            "type": "object"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Function limit reached or unauthorized"
+                    },
+                    "410": {
+                        "description": "File expired"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/tests/status/{jobId}": {
+            "get": {
+                "tags": [
+                    "Test Generation"
+                ],
+                "summary": "Check test generation status",
+                "description": "Get the status of a test generation job",
+                "operationId": "b1ddfc99f5cc03b4f3794be686eba92c",
+                "parameters": [
+                    {
+                        "name": "jobId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Job status",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "job_id": {
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "queued",
+                                                "processing",
+                                                "completed",
+                                                "failed"
+                                            ]
+                                        },
+                                        "progress": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Job not found"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/tests/download/{jobId}": {
+            "get": {
+                "tags": [
+                    "Test Generation"
+                ],
+                "summary": "Download generated test file",
+                "description": "Download the generated test file for a completed job",
+                "operationId": "8bcb7f36c0a3a482592c6cad6effeecc",
+                "parameters": [
+                    {
+                        "name": "jobId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Test file download",
+                        "content": {
+                            "application/octet-stream": {}
+                        }
+                    },
+                    "400": {
+                        "description": "Job not completed"
+                    },
+                    "404": {
+                        "description": "Job or file not found"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/tests": {
+            "get": {
+                "tags": [
+                    "Test Generation"
+                ],
+                "summary": "List test generation jobs",
+                "description": "Get list of all test generation jobs for authenticated user",
+                "operationId": "7aa7fc592310a841395763e5002fe021",
+                "responses": {
+                    "200": {
+                        "description": "Jobs list",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        },
+        "/api/tests/generate-from-file": {
+            "post": {
+                "tags": [
+                    "Test Generation"
+                ],
+                "summary": "Upload file and generate tests immediately",
+                "description": "Upload a code file and get generated tests synchronously (30-60s processing time). Returns test code and metadata.",
+                "operationId": "7127cd7f96f10386b8ca8fce4d828a2c",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "required": [
+                                    "file"
+                                ],
+                                "properties": {
+                                    "file": {
+                                        "description": "Code file to generate tests for",
+                                        "type": "file"
+                                    },
+                                    "framework": {
+                                        "description": "Testing framework",
+                                        "type": "string",
+                                        "enum": [
+                                            "phpunit",
+                                            "pest",
+                                            "jest",
+                                            "mocha",
+                                            "vitest"
+                                        ]
+                                    },
+                                    "language": {
+                                        "description": "Optional: specify language",
+                                        "type": "string",
+                                        "enum": [
+                                            "php",
+                                            "javascript",
+                                            "typescript"
+                                        ]
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Tests generated successfully",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean",
+                                            "example": true
+                                        },
+                                        "test_code": {
+                                            "description": "Generated test code",
+                                            "type": "string"
+                                        },
+                                        "metadata": {
+                                            "properties": {
+                                                "original_filename": {
+                                                    "type": "string"
+                                                },
+                                                "test_filename": {
+                                                    "type": "string"
+                                                },
+                                                "language": {
+                                                    "type": "string"
+                                                },
+                                                "framework": {
+                                                    "type": "string"
+                                                },
+                                                "lines_of_code": {
+                                                    "type": "integer"
+                                                },
+                                                "functions_count": {
+                                                    "type": "integer"
+                                                },
+                                                "test_cases_generated": {
+                                                    "type": "integer"
+                                                },
+                                                "processing_time_seconds": {
+                                                    "type": "number"
+                                                }
+                                            },
+                                            "type": "object"
+                                        },
+                                        "download_url": {
+                                            "description": "URL to download test file",
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Limit reached"
+                    },
+                    "422": {
+                        "description": "Validation error"
+                    },
+                    "500": {
+                        "description": "Generation failed"
+                    }
+                },
+                "security": [
+                    {
+                        "sanctum": []
+                    }
+                ]
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "sanctum": {
+                "type": "http",
+                "description": "Laravel Sanctum token authentication",
+                "bearerFormat": "Sanctum",
+                "scheme": "bearer"
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Authentication",
+            "description": "Authentication"
+        },
+        {
+            "name": "Billing",
+            "description": "Billing"
+        },
+        {
+            "name": "File Management",
+            "description": "File Management"
+        },
+        {
+            "name": "System",
+            "description": "System"
+        },
+        {
+            "name": "Test Generation",
+            "description": "Test Generation"
+        }
+    ]
+}
