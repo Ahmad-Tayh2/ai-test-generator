@@ -43,5 +43,8 @@ return [
     | for a response. By default, the client will time out after 30 seconds.
     */
 
-    'request_timeout' => env('GEMINI_REQUEST_TIMEOUT', 30),
+    'request_timeout' => env('GEMINI_REQUEST_TIMEOUT', 180),
+    
+    // Maximum output tokens (32K for large files)
+    'max_output_tokens' => env('GEMINI_MAX_OUTPUT_TOKENS', 32768),
 ];

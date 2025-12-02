@@ -25,10 +25,13 @@ class GeminiClient
         }
     }
 
-    public function generateTest(string $prompt): array
+    public function generateTest(string $prompt, int $maxOutputTokens = null): array
     {
+        // Use provided max tokens or default to 32K for large files
+        $maxTokens = $maxOutputTokens ?? config('gemini.max_output_tokens', 32768);
+        
         try {
-            $response = Http::timeout(config('gemini.request_timeout', 120))
+            $response = Http::timeout(config('gemini.request_timeout', 180))
                 ->post("{$this->apiUrl}?key={$this->apiKey}", [
                     'contents' => [
                         [
@@ -39,7 +42,9 @@ class GeminiClient
                     ],
                     'generationConfig' => [
                         'temperature' => 0.7,
-                        'maxOutputTokens' => 8192,
+                        'maxOutputTokens' => $maxTokens,
+                        'topP' => 0.95,
+                        'topK' => 40,
                     ],
                 ]);
 

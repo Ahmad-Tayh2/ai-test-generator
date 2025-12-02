@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessTestGeneration;
 use App\Models\TestGenerationJob;
 use App\Models\UploadedFile;
+use App\Services\TestGenerator\CodeAnalyzer;
+use App\Services\TestGenerator\FileChunker;
 use App\Services\TestGenerator\GeminiClient;
 use App\Services\TestGenerator\LanguageDetector;
 use App\Services\TestGenerator\OutputFormatter;
 use App\Services\TestGenerator\PromptBuilder;
+use App\Services\TestGenerator\TestQualityValidator;
 use App\Models\UsageLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -281,13 +284,16 @@ class TestGenerationController extends Controller
         Request $request,
         GeminiClient $geminiClient,
         PromptBuilder $promptBuilder,
-        OutputFormatter $formatter
+        OutputFormatter $formatter,
+        CodeAnalyzer $codeAnalyzer,
+        TestQualityValidator $qualityValidator,
+        FileChunker $fileChunker
     ) {
         $startTime = microtime(true);
 
         // Validate request
         $request->validate([
-            'file' => 'required|file|max:' . (config('app.max_file_size_mb', 5) * 1024),
+            'file' => 'required|file|max:' . (config('app.max_file_size_mb', 10) * 1024),
             'language' => 'nullable|string|in:php,javascript,typescript,js,ts',
             'framework' => 'nullable|string|in:phpunit,pest,jest,mocha,vitest',
         ]);
@@ -341,6 +347,15 @@ class TestGenerationController extends Controller
         $framework = $request->input('framework') 
             ?? $this->languageDetector->detectFramework($content, $language);
 
+        // SMART ANALYSIS: Analyze code to detect dependencies, complexity, etc.
+        $analysis = $codeAnalyzer->analyze($content, $file->getClientOriginalName(), $language);
+        
+        // Add detected framework to analysis
+        $analysis['framework'] = $framework;
+        
+        // Check if file should be chunked for better handling
+        $useChunking = $fileChunker->shouldChunk($content, $analysis);
+
         // Store file
         $storedFilename = Str::uuid() . '_' . $file->getClientOriginalName();
         $filePath = "uploads/{$user->id}/{$storedFilename}";
@@ -360,27 +375,78 @@ class TestGenerationController extends Controller
         ]);
 
         try {
-            // Build prompt
-            $prompt = $promptBuilder->buildPrompt(
-                $content,
-                $language,
-                $framework,
-                $file->getClientOriginalName()
-            );
+            $formattedCode = '';
+            $totalTokensUsed = 0;
+            $chunksProcessed = 0;
+            
+            // LARGE FILE HANDLING: Use chunking for very large files
+            if ($useChunking) {
+                Log::info('Using chunking for large file', [
+                    'file' => $file->getClientOriginalName(),
+                    'lines' => $analysis['lines_of_code']
+                ]);
+                
+                $chunks = $fileChunker->chunkByMethods($content, $language);
+                $testChunks = [];
+                
+                foreach ($chunks as $chunk) {
+                    // Build prompt for this chunk
+                    $chunkPrompt = $promptBuilder->buildPrompt(
+                        $chunk['content'],
+                        $language,
+                        $framework,
+                        $chunk['name'] . '_' . $file->getClientOriginalName(),
+                        $analysis
+                    );
+                    
+                    // Generate test for chunk with higher token limit
+                    $chunkResponse = $geminiClient->generateTest($chunkPrompt, 32768);
+                    
+                    if ($chunkResponse['success']) {
+                        $testChunks[] = $formatter->extractCode($chunkResponse['content']);
+                        $totalTokensUsed += $chunkResponse['tokens_used'] ?? 0;
+                        $chunksProcessed++;
+                    }
+                }
+                
+                // Combine all test chunks
+                if (!empty($testChunks)) {
+                    $formattedCode = $fileChunker->combineTestChunks($testChunks, $language);
+                    $formattedCode = $formatter->formatCode($formattedCode, $language);
+                } else {
+                    throw new \Exception('Failed to generate tests for any chunk');
+                }
+                
+                $response = ['tokens_used' => $totalTokensUsed];
+                
+            } else {
+                // NORMAL FLOW: Generate for whole file
+                $prompt = $promptBuilder->buildPrompt(
+                    $content,
+                    $language,
+                    $framework,
+                    $file->getClientOriginalName(),
+                    $analysis
+                );
 
-            // Generate test via LLM
-            $response = $geminiClient->generateTest($prompt);
+                // Use higher token limit for large files
+                $maxTokens = ($analysis['is_large_file'] ?? false) ? 32768 : 16384;
+                $response = $geminiClient->generateTest($prompt, $maxTokens);
 
-            if (!$response['success']) {
-                throw new \Exception($response['error'] ?? 'Test generation failed');
+                if (!$response['success']) {
+                    throw new \Exception($response['error'] ?? 'Test generation failed');
+                }
+
+                // Extract and format the generated code
+                $generatedCode = $formatter->extractCode($response['content']);
+                $formattedCode = $formatter->formatCode($generatedCode, $language);
             }
-
-            // Extract and format the generated code
-            $generatedCode = $formatter->extractCode($response['content']);
-            $formattedCode = $formatter->formatCode($generatedCode, $language);
 
             // Validate syntax
             $validation = $formatter->validateSyntax($formattedCode, $language);
+            
+            // QUALITY VALIDATION: Check test quality
+            $qualityValidation = $qualityValidator->validate($formattedCode, $language, $analysis);
             
             if (!$validation['valid']) {
                 Log::warning('Generated test has syntax errors', [
@@ -390,11 +456,19 @@ class TestGenerationController extends Controller
                 ]);
                 // Still continue but include validation info in metadata
             }
+            
+            if ($qualityValidation['quality_score'] < 60) {
+                Log::warning('Generated test has low quality score', [
+                    'file' => $file->getClientOriginalName(),
+                    'score' => $qualityValidation['quality_score'],
+                    'issues' => $qualityValidation['issues']
+                ]);
+            }
 
             // Calculate metadata
             $linesOfCode = substr_count($content, "\n") + 1;
             $testLinesOfCode = substr_count($formattedCode, "\n") + 1;
-            $testCasesGenerated = $this->countTestCases($formattedCode, $framework);
+            $testCasesGenerated = $qualityValidation['test_count'] ?? $this->countTestCases($formattedCode, $framework);
             $processingTime = round(microtime(true) - $startTime, 2);
 
             // Generate test filename
@@ -410,7 +484,7 @@ class TestGenerationController extends Controller
                 'uploaded_file_id' => $uploadedFile->id,
                 'job_uuid' => Str::uuid(),
                 'framework' => $framework,
-                'test_type' => 'unit',
+                'test_type' => $analysis['test_type'] ?? 'unit',
                 'status' => 'completed',
                 'started_at' => now()->subSeconds((int)$processingTime),
                 'completed_at' => now(),
@@ -428,6 +502,16 @@ class TestGenerationController extends Controller
                     'tokens_used' => $response['tokens_used'] ?? 0,
                     'syntax_valid' => $validation['valid'],
                     'validation_errors' => $validation['valid'] ? null : $validation['errors'],
+                    // Add smart analysis metadata
+                    'detected_file_type' => $analysis['file_type'] ?? 'class',
+                    'detected_test_type' => $analysis['test_type'] ?? 'unit',
+                    'complexity' => $analysis['complexity'] ?? 'low',
+                    'dependencies_detected' => $analysis['dependencies'] ?? [],
+                    'quality_score' => $qualityValidation['quality_score'],
+                    'quality_issues' => $qualityValidation['issues'],
+                    'warnings' => $analysis['warnings'] ?? [],
+                    'used_chunking' => $useChunking,
+                    'chunks_processed' => $useChunking ? $chunksProcessed : null,
                 ],
             ]);
 
@@ -441,6 +525,8 @@ class TestGenerationController extends Controller
                     'language' => $language,
                     'framework' => $framework,
                     'functions_count' => $estimatedFunctions,
+                    'quality_score' => $qualityValidation['quality_score'],
+                    'used_chunking' => $useChunking,
                 ],
             ]);
 
@@ -462,6 +548,14 @@ class TestGenerationController extends Controller
                     'processing_time_seconds' => $processingTime,
                     'syntax_valid' => $validation['valid'],
                     'validation_errors' => $validation['valid'] ? null : $validation['errors'],
+                    // Include analysis insights
+                    'file_type' => $analysis['file_type'],
+                    'test_type' => $analysis['test_type'],
+                    'complexity' => $analysis['complexity'],
+                    'dependencies' => $analysis['dependencies'],
+                    'quality_score' => $qualityValidation['quality_score'],
+                    'quality_grade' => $this->getQualityGrade($qualityValidation['quality_score']),
+                    'warnings' => $analysis['warnings'],
                 ],
                 'download_url' => route('api.tests.download', ['jobId' => $job->job_uuid]),
                 'job_id' => $job->job_uuid,
@@ -473,6 +567,18 @@ class TestGenerationController extends Controller
                 'message' => 'Test generation failed: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Get quality grade from score
+     */
+    private function getQualityGrade(int $score): string
+    {
+        if ($score >= 90) return 'A - Excellent';
+        if ($score >= 80) return 'B - Good';
+        if ($score >= 70) return 'C - Acceptable';
+        if ($score >= 60) return 'D - Needs Improvement';
+        return 'F - Poor';
     }
 
     /**

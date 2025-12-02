@@ -8,15 +8,24 @@ class PromptBuilder
         string $code,
         string $language,
         string $framework,
-        string $filename
+        string $filename,
+        array $analysis = []
     ): string {
         $basePrompt = $this->getBasePrompt();
-        $languageInstructions = $this->getLanguageInstructions($language, $framework);
+        $languageInstructions = $this->getLanguageInstructions($language, $framework, $analysis);
+        
+        // Add smart analysis-based instructions
+        $analysisInstructions = '';
+        if (!empty($analysis)) {
+            $analysisInstructions = $this->buildAnalysisInstructions($analysis);
+        }
         
         return <<<PROMPT
 {$basePrompt}
 
 {$languageInstructions}
+
+{$analysisInstructions}
 
 ## Source Code to Test
 **Filename:** `{$filename}`
@@ -28,19 +37,54 @@ class PromptBuilder
 ```
 
 ## Requirements:
-1. Generate comprehensive unit tests
+1. Generate comprehensive tests with **Statement + Branch Coverage**
 2. Use proper mocking for dependencies
 3. Test edge cases and error scenarios
 4. Follow {$framework} best practices
 5. Include setup and teardown if needed
 6. Add descriptive test names
-7. Aim for high code coverage
+7. Ensure each test has clear assertions
 
 ## Output Format:
 Return ONLY the test code, properly formatted and ready to use.
 Do NOT include explanations, markdown formatting, or any additional text.
 Start directly with the test file code.
 PROMPT;
+    }
+
+    /**
+     * Build instructions based on code analysis
+     */
+    protected function buildAnalysisInstructions(array $analysis): string
+    {
+        $detector = new DependencyDetector();
+        $instructions = '';
+        
+        // Add mocking instructions
+        if (!empty($analysis['dependencies'])) {
+            $instructions .= $detector->generateMockingInstructions(
+                $analysis['dependencies'],
+                $analysis['framework'] ?? 'generic'
+            );
+        }
+        
+        // Add setup instructions
+        if (!empty($analysis['test_type'])) {
+            $instructions .= $detector->generateSetupInstructions($analysis);
+        }
+        
+        // Add coverage instructions
+        if (isset($analysis['complexity']) || !empty($analysis['edge_cases'])) {
+            $instructions .= $detector->generateCoverageInstructions(
+                $analysis['complexity'] ?? 'low',
+                $analysis['edge_cases'] ?? []
+            );
+        }
+        
+        // Add quality requirements
+        $instructions .= $detector->generateQualityRequirements();
+        
+        return $instructions;
     }
 
     protected function getBasePrompt(): string
@@ -51,19 +95,23 @@ Your task is to analyze the provided source code and generate comprehensive, pro
 BASE;
     }
 
-    protected function getLanguageInstructions(string $language, string $framework): string
+    protected function getLanguageInstructions(string $language, string $framework, array $analysis = []): string
     {
         return match(strtolower($language)) {
-            'php' => $this->getPhpInstructions($framework),
+            'php' => $this->getPhpInstructions($framework, $analysis),
             'javascript', 'js' => $this->getJavaScriptInstructions($framework),
             'typescript', 'ts' => $this->getTypeScriptInstructions($framework),
             default => $this->getGenericInstructions($framework),
         };
     }
 
-    protected function getPhpInstructions(string $framework): string
+    protected function getPhpInstructions(string $framework, array $analysis = []): string
     {
         $isPest = strtolower($framework) === 'pest';
+        $isLaravel = strtolower($framework) === 'laravel';
+        
+        // Determine test type
+        $testType = $analysis['test_type'] ?? 'unit';
         
         if ($isPest) {
             return <<<'PHP'
@@ -96,7 +144,53 @@ it('handles errors', function () {
 ```
 PHP;
         }
+        
+        // Laravel Feature Test
+        if ($isLaravel && $testType === 'feature') {
+            return <<<'PHP'
+## Laravel Feature Testing Instructions:
+- Place test in tests/Feature directory
+- Extend Tests\TestCase class
+- Use RefreshDatabase trait for database tests
+- Use actingAs() for authenticated requests
+- Test HTTP routes and responses
+- Use factories for test data
+- Assert JSON responses and database state
+- Test middleware and authorization
 
+Example structure:
+```php
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+use App\Models\User;
+
+class YourFeatureTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_user_can_perform_action()
+    {
+        $user = User::factory()->create();
+        
+        $response = $this->actingAs($user)->postJson('/api/endpoint', [
+            'key' => 'value'
+        ]);
+        
+        $response->assertStatus(200)
+                 ->assertJson(['success' => true]);
+                 
+        $this->assertDatabaseHas('table', ['key' => 'value']);
+    }
+}
+```
+PHP;
+        }
+
+        // Laravel Unit Test or generic PHPUnit
         return <<<'PHP'
 ## PHP/PHPUnit Testing Instructions:
 - Extend TestCase class
@@ -123,7 +217,7 @@ class YourClassTest extends TestCase
         // Setup
     }
 
-    public function testItDoesSomething()
+    public function test_it_does_something()
     {
         $this->assertTrue(true);
     }
