@@ -114,4 +114,17 @@ return [
 
     'prefix' => env('CACHE_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-cache-'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Parse Cache Configuration
+    |--------------------------------------------------------------------------
+    |
+    | Configuration for caching parsed AST and test path results.
+    | This significantly speeds up repeated test generation for the same files.
+    |
+    */
+
+    'parse_cache_enabled' => env('PARSE_CACHE_ENABLED', true),
+    'parse_cache_ttl' => env('PARSE_CACHE_TTL', 10080), // 7 days in minutes
+
 ];

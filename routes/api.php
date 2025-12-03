@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BillingController;
+use App\Http\Controllers\Api\FastPipelineController;
 use App\Http\Controllers\Api\FileUploadController;
 use App\Http\Controllers\Api\SystemController;
 use App\Http\Controllers\Api\TestGenerationController;
@@ -49,6 +50,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/status/{jobId}', [TestGenerationController::class, 'status'])->name('status');
         Route::get('/download/{jobId}', [TestGenerationController::class, 'download'])->name('download');
         Route::get('/', [TestGenerationController::class, 'index'])->name('index');
+    });
+    
+    // Fast Pipeline routes (v1)
+    Route::prefix('v1/fast-pipeline')->name('api.fast-pipeline.')->group(function () {
+        Route::get('/status', [FastPipelineController::class, 'status'])->name('status');
+        Route::post('/generate', [FastPipelineController::class, 'generate'])->name('generate');
+        Route::get('/metrics', [FastPipelineController::class, 'metrics'])->name('metrics');
     });
     
     // Billing routes

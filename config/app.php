@@ -136,4 +136,30 @@ return [
     'max_file_size_mb' => (int) env('MAX_FILE_SIZE_MB', 5),
     'file_retention_days' => (int) env('FILE_RETENTION_DAYS', 30),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Fast Pipeline Configuration
+    |--------------------------------------------------------------------------
+    |
+    | These settings control the new fast test generation pipeline that uses
+    | local AST parsing, test path computation, and parallel LLM calls.
+    |
+    */
+
+    'use_fast_pipeline' => (bool) env('USE_FAST_PIPELINE', false),
+    'max_parallel_batches' => (int) env('MAX_PARALLEL_BATCHES', 5),
+    'max_lines_per_batch' => (int) env('MAX_LINES_PER_BATCH', 300),
+    'max_complexity_per_batch' => (int) env('MAX_COMPLEXITY_PER_BATCH', 500),
+    'enable_quality_retry' => (bool) env('ENABLE_QUALITY_RETRY', true),
+    'min_quality_score' => (int) env('MIN_QUALITY_SCORE', 70),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Test Template Caching
+    |--------------------------------------------------------------------------
+    */
+
+    'enable_test_template_cache' => (bool) env('ENABLE_TEST_TEMPLATE_CACHE', true),
+    'test_template_cache_ttl' => (int) env('TEST_TEMPLATE_CACHE_TTL', 10080), // 7 days in minutes
+
 ];

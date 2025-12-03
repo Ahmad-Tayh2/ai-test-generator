@@ -39,7 +39,7 @@ class OutputFormatter
         return $validator;
     }
 
-    protected function validatePhpSyntax(string $code): array
+    public function validatePhpSyntax(string $code): array
     {
         $tempFile = tempnam(sys_get_temp_dir(), 'php_test_');
         file_put_contents($tempFile, $code);
@@ -56,7 +56,7 @@ class OutputFormatter
         ];
     }
 
-    protected function validateJavaScriptSyntax(string $code): array
+    public function validateJavaScriptSyntax(string $code): array
     {
         // Basic syntax check - looking for common issues
         $errors = [];
@@ -78,7 +78,7 @@ class OutputFormatter
         ];
     }
 
-    protected function validateTypeScriptSyntax(string $code): array
+    public function validateTypeScriptSyntax(string $code): array
     {
         return $this->validateJavaScriptSyntax($code);
     }
