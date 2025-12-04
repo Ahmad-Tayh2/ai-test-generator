@@ -27,6 +27,7 @@ class FastPipelineOrchestrator
     protected TestAssembler $assembler;
     protected ParseCache $cache;
     protected UnifiedTestContext $contextBuilder;
+    protected ?QwenValidator $qwenValidator;
 
     public function __construct(
         UniversalCodeParser $parser,
@@ -35,7 +36,8 @@ class FastPipelineOrchestrator
         TestValidator $validator,
         TestAssembler $assembler,
         ParseCache $cache,
-        UnifiedTestContext $contextBuilder
+        UnifiedTestContext $contextBuilder,
+        ?QwenValidator $qwenValidator = null
     ) {
         $this->parser = $parser;
         $this->pathAnalyzer = $pathAnalyzer;
@@ -44,6 +46,7 @@ class FastPipelineOrchestrator
         $this->assembler = $assembler;
         $this->cache = $cache;
         $this->contextBuilder = $contextBuilder;
+        $this->qwenValidator = $qwenValidator;
     }
 
     /**
@@ -243,6 +246,13 @@ class FastPipelineOrchestrator
             // DEBUGGING: Save final output for comparison
             $this->saveFinalOutput($assembledCode, $unifiedContext);
             
+            // NEW: Qwen validation and fix loop
+            if ($this->qwenValidator && config('testgen.enable_qwen_validation', false)) {
+                $qwenStart = microtime(true);
+                $assembledCode = $this->validateAndFix($assembledCode, $unifiedContext, $metrics);
+                $metrics['qwen_validation_time_ms'] = round((microtime(true) - $qwenStart) * 1000, 2);
+            }
+            
             // Final validation
             $finalValidation = $this->assembler->quickValidate($assembledCode);
             
@@ -250,6 +260,7 @@ class FastPipelineOrchestrator
                 'final_size' => strlen($assembledCode),
                 'valid' => $finalValidation['valid'],
                 'time_ms' => $metrics['assembly_time_ms'],
+                'qwen_validation_ms' => $metrics['qwen_validation_time_ms'] ?? 0,
             ]);
 
             // Calculate total time
@@ -430,5 +441,190 @@ class FastPipelineOrchestrator
             'size' => strlen($assembledCode),
             'class_name' => $context['class_info']['name'] ?? 'Unknown',
         ]);
+    }
+    
+    /**
+     * Validate assembled test with Qwen and apply fixes
+     * Max 2 attempts to fix issues
+     */
+    protected function validateAndFix(string $testCode, array $context, array &$metrics): string
+    {
+        $maxAttempts = 2;
+        $metrics['qwen_issues_found'] = 0;
+        $metrics['qwen_fixes_applied'] = 0;
+        
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            Log::info("Qwen validation attempt {$attempt}/{$maxAttempts}");
+            
+            $issues = $this->qwenValidator->validate($testCode, $context);
+            
+            if (empty($issues)) {
+                Log::info("Qwen validation passed on attempt {$attempt}");
+                $metrics['qwen_attempts'] = $attempt;
+                return $testCode;
+            }
+            
+            Log::info("Qwen found issues", [
+                'attempt' => $attempt,
+                'issues' => count($issues),
+                'types' => array_count_values(array_column($issues, 'type')),
+            ]);
+            
+            $metrics['qwen_issues_found'] += count($issues);
+            
+            // Apply quick fixes
+            $beforeFix = $testCode;
+            $testCode = $this->applyQuickFixes($testCode, $issues, $context);
+            
+            if ($testCode !== $beforeFix) {
+                $metrics['qwen_fixes_applied']++;
+            }
+        }
+        
+        // After max attempts, return best effort
+        Log::warning("Qwen validation completed after {$maxAttempts} attempts, some issues may remain");
+        $metrics['qwen_attempts'] = $maxAttempts;
+        
+        return $testCode;
+    }
+    
+    /**
+     * Apply quick fixes for common issues
+     */
+    protected function applyQuickFixes(string $code, array $issues, array $context): string
+    {
+        foreach ($issues as $issue) {
+            $type = $issue['type'] ?? null;
+            
+            switch ($type) {
+                case 'missing_import':
+                    $className = $issue['class'] ?? null;
+                    if ($className) {
+                        $code = $this->addMissingImport($code, $className, $context);
+                    }
+                    break;
+                    
+                case 'wrong_namespace':
+                    $code = $this->fixNamespace($code, $context);
+                    break;
+                    
+                case 'syntax_error':
+                    $code = $this->fixCommonSyntax($code, $issue);
+                    break;
+            }
+        }
+        
+        return $code;
+    }
+    
+    /**
+     * Add missing import statement
+     */
+    protected function addMissingImport(string $code, string $className, array $context): string
+    {
+        // Check if already imported
+        if (preg_match('/use\s+.*' . preg_quote($className, '/') . '\s*;/', $code)) {
+            return $code; // Already imported
+        }
+        
+        // Determine full class name
+        $fullClassName = $this->resolveFullClassName($className, $context);
+        
+        // Find the last import statement
+        if (preg_match('/^(namespace\s+[^;]+;\s*\n)(.*)$/s', $code, $matches)) {
+            $namespace = $matches[1];
+            $rest = $matches[2];
+            
+            // Find existing imports
+            if (preg_match('/((?:use\s+[^;]+;\s*\n)+)/s', $rest, $importMatches)) {
+                // Add after existing imports
+                $imports = $importMatches[1];
+                $newImport = "use {$fullClassName};\n";
+                
+                // Check if already exists
+                if (!str_contains($imports, $newImport)) {
+                    $imports .= $newImport;
+                }
+                
+                $rest = str_replace($importMatches[1], $imports, $rest);
+                $code = $namespace . $rest;
+            } else {
+                // No existing imports, add after namespace
+                $code = $namespace . "\nuse {$fullClassName};\n" . $rest;
+            }
+        }
+        
+        Log::info("Added missing import: {$fullClassName}");
+        
+        return $code;
+    }
+    
+    /**
+     * Resolve full class name from short name
+     */
+    protected function resolveFullClassName(string $className, array $context): string
+    {
+        // Built-in exceptions
+        $builtInExceptions = [
+            'Exception', 'TypeError', 'ValueError', 'InvalidArgumentException',
+            'LogicException', 'RuntimeException', 'DomainException',
+        ];
+        
+        if (in_array($className, $builtInExceptions)) {
+            return '\\' . $className;
+        }
+        
+        // Check context imports for this class
+        foreach ($context['imports'] ?? [] as $import) {
+            if (str_ends_with($import, '\\' . $className) || $import === $className) {
+                return $import;
+            }
+        }
+        
+        // Check if it's the class under test
+        if ($className === ($context['class_info']['name'] ?? null)) {
+            return $context['class_info']['full_name'] ?? $className;
+        }
+        
+        // Default: assume it's in the same namespace as source
+        $namespace = $context['class_info']['namespace'] ?? 'App';
+        return $namespace . '\\' . $className;
+    }
+    
+    /**
+     * Fix namespace if incorrect
+     */
+    protected function fixNamespace(string $code, array $context): string
+    {
+        // Expected test namespace
+        $expectedNamespace = 'Tests\\Unit';
+        
+        // Replace incorrect namespace
+        $code = preg_replace(
+            '/^namespace\s+[^;]+;/m',
+            "namespace {$expectedNamespace};",
+            $code,
+            1
+        );
+        
+        Log::info("Fixed namespace to: {$expectedNamespace}");
+        
+        return $code;
+    }
+    
+    /**
+     * Fix common syntax errors
+     */
+    protected function fixCommonSyntax(string $code, array $issue): string
+    {
+        $description = $issue['description'] ?? '';
+        
+        // Missing semicolons
+        if (str_contains($description, 'semicolon')) {
+            // This is complex, skip for now
+            Log::info("Syntax error detected but auto-fix skipped", ['issue' => $description]);
+        }
+        
+        return $code;
     }
 }
