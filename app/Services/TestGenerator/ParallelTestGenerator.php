@@ -200,22 +200,99 @@ class ParallelTestGenerator
         $mocks = $testPath['mocks_needed'] ?? [];
         $setup = $testPath['setup_requirements'] ?? [];
         
+        // Get subject variable name from context
+        $className = $classContext['class_info']['name'] ?? $classContext['file_overview']['class_name'] ?? 'MyClass';
+        $subjectVar = $classContext['suggested_setup']['subject_var'] ?? lcfirst($className);
+        
         $prompt = "Generate {$framework} tests for the function: {$functionName}\n\n";
         
-        // Add class context
-        if (isset($classContext['full_name'])) {
-            $prompt .= "Class: {$classContext['full_name']}\n";
+        // Add environment context
+        if (!empty($classContext['environment'])) {
+            $env = $classContext['environment'];
+            $prompt .= "=== ENVIRONMENT ===\n";
+            $prompt .= "PHP: " . ($env['php_major_minor'] ?? $env['php_version'] ?? 'unknown') . "\n";
+            
+            if (isset($env['phpunit_version'])) {
+                $prompt .= "PHPUnit: " . $env['phpunit_version'] . "\n";
+                
+                // Add version-specific warnings
+                if (isset($env['phpunit_major']) && $env['phpunit_major'] >= 10) {
+                    $prompt .= "⚠️ PHPUnit 10+: Use createMock(), createStub(), createPartialMock()\n";
+                    $prompt .= "   AVOID deprecated: getMock(), setMethods(), getMockBuilder()->setMethods()\n";
+                }
+            }
+            
+            if (isset($env['laravel_version'])) {
+                $prompt .= "Laravel: " . $env['laravel_version'] . "\n";
+            }
+            
+            if (!empty($env['mockery_available'])) {
+                $prompt .= "Mockery: Available (use Mockery::mock() for complex mocks)\n";
+            }
+            
+            $prompt .= "\n";
         }
-        if (isset($classContext['extends']) && $classContext['extends']) {
-            $prompt .= "Extends: {$classContext['extends']}\n";
+        
+        // Add general class context
+        $prompt .= "=== CLASS CONTEXT ===\n";
+        $prompt .= "Class: {$className}\n";
+        $prompt .= "Namespace: " . ($classContext['class_info']['namespace'] ?? 'None') . "\n";
+        $prompt .= "Test instance available as: \$this->{$subjectVar}\n";
+        if (isset($classContext['class_info']['extends']) && $classContext['class_info']['extends']) {
+            $prompt .= "Extends: {$classContext['class_info']['extends']}\n";
+        }
+        if (!empty($classContext['class_info']['implements'])) {
+            $prompt .= "Implements: " . implode(', ', $classContext['class_info']['implements']) . "\n";
+        }
+        if (!empty($classContext['class_info']['traits'])) {
+            $prompt .= "Uses traits: " . implode(', ', $classContext['class_info']['traits']) . "\n";
         }
         $prompt .= "\n";
         
+        // Add function signature and implementation
+        $functionData = $this->findFunctionData($functionName, $classContext);
+        if ($functionData) {
+            $prompt .= "=== FUNCTION TO TEST ===\n";
+            $prompt .= "Visibility: " . ($functionData['visibility'] ?? 'public') . "\n";
+            $prompt .= "Signature: {$functionData['signature']}\n";
+            
+            // Add docblock if available
+            if (!empty($functionData['docblock'])) {
+                $prompt .= "\nDocumentation:\n{$functionData['docblock']}\n";
+            }
+            
+            $prompt .= "\nFull Implementation:\n";
+            $prompt .= "```php\n";
+            $prompt .= $functionData['body'];
+            $prompt .= "\n```\n\n";
+            
+            // Add visibility warning
+            if (isset($functionData['visibility']) && $functionData['visibility'] !== 'public') {
+                $prompt .= "⚠️ NOTE: This is a {$functionData['visibility']} method. ";
+                $prompt .= "Add a comment in tests: // Cannot test: {$functionData['visibility']} method\n\n";
+            }
+        }
+        
         // Add test scenarios
-        $prompt .= "Test Scenarios to Cover:\n";
+        $prompt .= "=== TEST SCENARIOS ===\n";
+        $prompt .= "You are provided with " . count($scenarios) . " potential test scenarios.\n";
+        $prompt .= "⚠️ IMPORTANT: Generate tests for the MOST CRITICAL scenarios only.\n";
+        $prompt .= "Target: 80% code coverage with minimal tests (typically 2-5 tests per function).\n\n";
+        
+        $prompt .= "Prioritization Guide:\n";
+        $prompt .= "- Priority 1 (MUST test): Happy path, core business logic\n";
+        $prompt .= "- Priority 2 (SHOULD test): Real exceptions (from throws), complex branches\n";
+        $prompt .= "- Priority 3 (MAY test): Edge cases (null, empty arrays) - only if critical\n";
+        $prompt .= "- SKIP: TypeError tests (PHP handles this), trivial validations, getter/setter tests\n\n";
+        
+        $prompt .= "Available Scenarios:\n";
         foreach ($scenarios as $i => $scenario) {
             $num = $i + 1;
-            $prompt .= "{$num}. [{$scenario['type']}] {$scenario['description']}\n";
+            $priority = $scenario['priority'] ?? 3;
+            $priorityLabel = ['', 'MUST', 'SHOULD', 'MAY'][$priority] ?? 'MAY';
+            
+            $prompt .= "{$num}. [Priority {$priority} - {$priorityLabel}] [{$scenario['type']}]\n";
+            $prompt .= "   Description: {$scenario['description']}\n";
             $prompt .= "   Expected: {$scenario['expected_outcome']}\n";
             
             if (!empty($scenario['assertions'])) {
@@ -226,6 +303,8 @@ class ParallelTestGenerator
             }
         }
         $prompt .= "\n";
+        $prompt .= "👉 Select and implement 2-3 MOST IMPORTANT scenarios from the list above.\n";
+        $prompt .= "Focus on scenarios that catch real bugs, not redundant type checks.\n\n";
         
         // Add mocks
         if (!empty($mocks)) {
@@ -248,35 +327,36 @@ class ParallelTestGenerator
             $prompt .= "Use PHPUnit syntax (public function testMethodName)\n";
         }
         
-        $prompt .= "\n=== CRITICAL FORMAT REQUIREMENTS ===\n";
-        $prompt .= "- Output a COMPLETE test class with imports and setUp method\n";
-        $prompt .= "- Include ALL necessary 'use' statements at the top\n";
-        $prompt .= "- Include setUp() method if needed for initialization\n";
-        $prompt .= "- Use proper class structure with extends TestCase\n";
-        $prompt .= "- NO <?php tags or namespace (we'll add those)\n";
-        $prompt .= "- NO markdown code blocks (```php)\n";
-        $prompt .= "- Use proper indentation (4 spaces)\n\n";
+        $prompt .= "\n=== CRITICAL REQUIREMENTS ===\n";
+        $prompt .= "1. Generate 2-3 MOST CRITICAL tests only (quality over quantity - aim for 80% coverage)\n";
+        $prompt .= "2. Output ONLY test method code (no class wrapper, no imports, no setUp)\n";
+        $prompt .= "3. Call methods using: \$this->{$subjectVar}->methodName()\n";
+        $prompt .= "4. Each test method MUST have a UNIQUE name (include function name: test" . ucfirst($functionName) . "SomeCase)\n";
+        $prompt .= "5. NO markdown code blocks (```php)\n";
+        $prompt .= "6. Use proper indentation (4 spaces)\n";
+        $prompt .= "7. ONLY test PUBLIC methods - if method is protected/private, add comment: // Cannot test: protected method\n";
+        $prompt .= "8. DO NOT mock the subject class (\$this->{$subjectVar}) - only mock external dependencies\n";
+        $prompt .= "9. For mocking: \$mock = \$this->createMock(ClassName::class); then \$mock->method('name')->willReturn('value');\n";
+        $prompt .= "10. Use EXACT method names and signatures from the implementation above\n";
+        $prompt .= "11. DO NOT generate TypeError tests for type-hinted parameters (PHP handles this automatically)\n";
+        $prompt .= "12. DO NOT call non-existent methods - only use methods shown in the implementation\n";
+        $prompt .= "13. For assertions: Use simple assertEquals(), assertTrue(), assertInstanceOf() - avoid complex matchers\n";
+        $prompt .= "14. Focus on testing actual business logic, edge cases, and error handling\n";
+        $prompt .= "15. Prefer Priority 1-2 scenarios; skip Priority 3 unless essential for coverage\n\n";
         
         $prompt .= "Example output format:\n";
-        $prompt .= "use App\\Models\\User;\n";
-        $prompt .= "use Illuminate\\Foundation\\Testing\\RefreshDatabase;\n\n";
-        $prompt .= "class MyClassTest extends TestCase\n";
+        $prompt .= "public function test" . ucfirst($functionName) . "SuccessCase(): void\n";
         $prompt .= "{\n";
-        $prompt .= "    use RefreshDatabase;\n\n";
-        $prompt .= "    protected MyClass \$instance;\n\n";
-        $prompt .= "    protected function setUp(): void\n";
-        $prompt .= "    {\n";
-        $prompt .= "        parent::setUp();\n";
-        $prompt .= "        \$this->instance = new MyClass();\n";
-        $prompt .= "    }\n\n";
-        $prompt .= "    public function testMethodDoesX(): void\n";
-        $prompt .= "    {\n";
-        $prompt .= "        \$result = \$this->instance->method();\n";
-        $prompt .= "        \$this->assertEquals('expected', \$result);\n";
-        $prompt .= "    }\n";
+        $prompt .= "    \$result = \$this->{$subjectVar}->{$functionName}('arg1', 'arg2');\n";
+        $prompt .= "    \$this->assertEquals('expected', \$result);\n";
+        $prompt .= "}\n\n";
+        $prompt .= "public function test" . ucfirst($functionName) . "ErrorCase(): void\n";
+        $prompt .= "{\n";
+        $prompt .= "    \$this->expectException(Exception::class);\n";
+        $prompt .= "    \$this->{$subjectVar}->{$functionName}('invalid');\n";
         $prompt .= "}\n\n";
         
-        $prompt .= "Now generate the complete test class following this exact format:";
+        $prompt .= "Now generate ONLY the test methods (no class wrapper):";
         
         return $prompt;
     }
@@ -564,6 +644,27 @@ class ParallelTestGenerator
         $delay = $baseDelay * pow(2, $attempt - 1);
         
         return min($delay, $maxDelay);
+    }
+    
+    /**
+     * Find function data (signature and body) from context
+     */
+    protected function findFunctionData(string $functionName, array $classContext): ?array
+    {
+        $allFunctions = $classContext['all_functions'] ?? [];
+        
+        foreach ($allFunctions as $function) {
+            if ($function['name'] === $functionName) {
+                return [
+                    'signature' => $function['signature'] ?? '',
+                    'body' => $function['body'] ?? '',
+                    'visibility' => $function['visibility'] ?? 'public',
+                    'docblock' => $function['docblock'] ?? '',
+                ];
+            }
+        }
+        
+        return null;
     }
 
     /**

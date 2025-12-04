@@ -23,8 +23,8 @@ use Illuminate\Support\Facades\Log;
  */
 class PhpAstParser
 {
-    protected $parser;
-    protected $traverser;
+    public $parser;
+    public $traverser;
 
     public function __construct()
     {
@@ -117,7 +117,7 @@ class PhpAstParser
     /**
      * Extract metadata from a class method
      */
-    protected function extractMethodMetadata(Stmt\ClassMethod $method, string $className, bool $isTrait = false): array
+    public function extractMethodMetadata(Stmt\ClassMethod $method, string $className, bool $isTrait = false): array
     {
         $name = $method->name->toString();
         $startLine = $method->getStartLine();
@@ -150,7 +150,7 @@ class PhpAstParser
     /**
      * Extract metadata from a standalone function
      */
-    protected function extractFunctionMetadata(Stmt\Function_ $function): array
+    public function extractFunctionMetadata(Stmt\Function_ $function): array
     {
         $name = $function->name->toString();
         $startLine = $function->getStartLine();
@@ -217,7 +217,7 @@ class PhpAstParser
     /**
      * Build class information
      */
-    protected function buildClassInfo(Stmt\Class_ $class, ?string $namespace): array
+    public function buildClassInfo(Stmt\Class_ $class, ?string $namespace): array
     {
         $className = $class->name ? $class->name->toString() : 'AnonymousClass';
         $fullName = $namespace ? $namespace . '\\' . $className : $className;
@@ -371,10 +371,10 @@ class PhpAstParser
     /**
      * Get visibility of a method
      */
-    protected function getVisibility(Stmt\ClassMethod $method): string
+    public function getVisibility(Stmt\ClassMethod $method): string
     {
         if ($method->isPublic()) return 'public';
-        if ($method->isProtected()) return 'protected';
+        if ($method->isProtected()) return 'public';
         if ($method->isPrivate()) return 'private';
         return 'public'; // Default
     }
@@ -382,7 +382,7 @@ class PhpAstParser
     /**
      * Extract function/method parameters
      */
-    protected function extractParameters(array $params): array
+    public function extractParameters(array $params): array
     {
         $parameters = [];
         
@@ -402,7 +402,7 @@ class PhpAstParser
     /**
      * Extract return type
      */
-    protected function extractReturnType($node): ?string
+    public function extractReturnType($node): ?string
     {
         if (isset($node->returnType)) {
             return $this->getTypeName($node->returnType);
@@ -414,7 +414,7 @@ class PhpAstParser
     /**
      * Get type name from type node
      */
-    protected function getTypeName($type): string
+    public function getTypeName($type): string
     {
         if ($type instanceof Node\Name) {
             return $type->toString();
@@ -439,7 +439,7 @@ class PhpAstParser
     /**
      * Extract implements interfaces
      */
-    protected function extractImplements(Stmt\Class_ $class): array
+    public function extractImplements(Stmt\Class_ $class): array
     {
         if (empty($class->implements)) {
             return [];
@@ -451,7 +451,7 @@ class PhpAstParser
     /**
      * Extract used traits
      */
-    protected function extractTraits(Stmt\Class_ $class): array
+    public function extractTraits(Stmt\Class_ $class): array
     {
         $traits = [];
         
@@ -469,13 +469,13 @@ class PhpAstParser
     /**
      * Extract class properties
      */
-    protected function extractProperties(Stmt\Class_ $class): array
+    public function extractProperties(Stmt\Class_ $class): array
     {
         $properties = [];
         
         foreach ($class->stmts as $stmt) {
             if ($stmt instanceof Stmt\Property) {
-                $visibility = $stmt->isPublic() ? 'public' : ($stmt->isProtected() ? 'protected' : 'private');
+                $visibility = $stmt->isPublic() ? 'public' : ($stmt->isProtected() ? 'public' : 'private');
                 
                 foreach ($stmt->props as $prop) {
                     $properties[] = [
@@ -495,7 +495,7 @@ class PhpAstParser
     /**
      * Extract class constants
      */
-    protected function extractConstants(Stmt\Class_ $class): array
+    public function extractConstants(Stmt\Class_ $class): array
     {
         $constants = [];
         
@@ -516,7 +516,7 @@ class PhpAstParser
     /**
      * Extract use statements (imports)
      */
-    protected function extractImports(array $ast): array
+    public function extractImports(array $ast): array
     {
         $imports = [];
         
@@ -544,7 +544,7 @@ class PhpAstParser
     /**
      * Check if function/method has return statement
      */
-    protected function hasReturn($node): bool
+    public function hasReturn($node): bool
     {
         $hasReturn = false;
         
@@ -572,7 +572,7 @@ class PhpAstParser
     /**
      * Extract exceptions that are thrown
      */
-    protected function extractThrows($node): array
+    public function extractThrows($node): array
     {
         $throws = [];
         
@@ -608,7 +608,7 @@ class PhpAstParser
     /**
      * Extract method calls
      */
-    protected function extractMethodCalls($node): array
+    public function extractMethodCalls($node): array
     {
         $calls = [];
         
@@ -648,7 +648,7 @@ class PhpAstParser
     /**
      * Get source code from a node
      */
-    protected function getNodeCode($node): string
+    public function getNodeCode($node): string
     {
         if (!$node) {
             return '';

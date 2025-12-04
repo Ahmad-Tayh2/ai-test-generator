@@ -30,20 +30,27 @@ class TestPathAnalyzer
      */
     public function analyzeFunction(array $functionData, array $classContext): array
     {
+        // Skip protected/private methods
+        if (isset($functionData['visibility']) && $functionData['visibility'] !== 'public') {
+            return [
+                'function_name' => $functionData['name'],
+                'full_name' => $functionData['full_name'],
+                'scenarios' => [],
+                'mocks_needed' => [],
+                'setup_requirements' => [],
+                'complexity_score' => 0,
+                'estimated_test_count' => 0,
+                'skip_reason' => "Cannot test {$functionData['visibility']} method",
+            ];
+        }
+        
         $scenarios = [];
         
         // Always add happy path
         $scenarios[] = $this->generateHappyPath($functionData, $classContext);
         
-        // Detect validation errors from parameters
-        if (!empty($functionData['params'])) {
-            $scenarios = array_merge(
-                $scenarios,
-                $this->detectValidationScenarios($functionData, $classContext)
-            );
-        }
-        
-        // Detect exception scenarios from throws
+        // SKIP TypeError tests - PHP handles type validation automatically
+        // Only test business logic exceptions
         if (!empty($functionData['throws'])) {
             $scenarios = array_merge(
                 $scenarios,
@@ -51,19 +58,22 @@ class TestPathAnalyzer
             );
         }
         
-        // Detect edge cases from complexity
-        if ($functionData['complexity'] > 3) {
+        // Only detect complexity scenarios for complex functions (complexity > 5)
+        if ($functionData['complexity'] > 5) {
             $scenarios = array_merge(
                 $scenarios,
                 $this->detectComplexityScenarios($functionData, $classContext)
             );
         }
         
-        // Detect null/empty scenarios for nullable parameters
+        // Detect edge cases for nullable/optional parameters (not type errors)
         $scenarios = array_merge(
             $scenarios,
-            $this->detectNullableScenarios($functionData, $classContext)
+            $this->detectEdgeCaseScenarios($functionData, $classContext)
         );
+        
+        // Limit scenarios to most critical (max 5 per function for 80% coverage)
+        $scenarios = $this->prioritizeScenarios($scenarios, 5);
         
         return [
             'function_name' => $functionData['name'],
@@ -74,6 +84,23 @@ class TestPathAnalyzer
             'complexity_score' => $this->calculateTestComplexity($scenarios),
             'estimated_test_count' => count($scenarios),
         ];
+    }
+    
+    /**
+     * Prioritize scenarios to focus on critical paths
+     * Target: 80% coverage with minimal tests
+     */
+    protected function prioritizeScenarios(array $scenarios, int $maxScenarios = 5): array
+    {
+        // Sort by priority (lower number = higher priority)
+        usort($scenarios, function($a, $b) {
+            $priorityA = $a['priority'] ?? 3;
+            $priorityB = $b['priority'] ?? 3;
+            return $priorityA <=> $priorityB;
+        });
+        
+        // Take top N scenarios
+        return array_slice($scenarios, 0, $maxScenarios);
     }
 
     /**
@@ -95,39 +122,50 @@ class TestPathAnalyzer
     }
 
     /**
-     * Detect validation error scenarios
+     * Detect edge case scenarios (not type errors)
+     * Focus on business logic edge cases: nulls, empty arrays, boundary values
      */
-    protected function detectValidationScenarios(array $functionData, array $classContext): array
+    protected function detectEdgeCaseScenarios(array $functionData, array $classContext): array
     {
         $scenarios = [];
         
         foreach ($functionData['params'] as $param) {
-            // Missing required parameter
-            if ($param['default'] === null) {
+            // Nullable type (e.g., ?string) - test null handling
+            if ($param['type'] && str_starts_with($param['type'], '?')) {
                 $scenarios[] = [
-                    'type' => 'validation_error',
-                    'priority' => 2,
-                    'description' => "Fails when {$param['name']} is missing",
+                    'type' => 'null_case',
+                    'priority' => 3,
+                    'description' => "Handles null {$param['name']} gracefully",
                     'test_data' => $this->generateInvalidTestData($functionData['params'], $param['name'], null),
-                    'expected_outcome' => 'ValidationException or TypeError',
-                    'assertions' => ['expectException' => 'TypeError'],
+                    'expected_outcome' => 'Graceful null handling',
+                    'assertions' => $this->suggestAssertions($functionData, 'null_case'),
                 ];
             }
             
-            // Invalid type
-            if ($param['type'] && $param['type'] !== 'mixed') {
+            // Array parameter - test empty array
+            if ($param['type'] === 'array') {
                 $scenarios[] = [
-                    'type' => 'validation_error',
-                    'priority' => 2,
-                    'description' => "Fails when {$param['name']} has invalid type",
-                    'test_data' => $this->generateInvalidTestData($functionData['params'], $param['name'], 'invalid_type'),
-                    'expected_outcome' => 'TypeError',
-                    'assertions' => ['expectException' => 'TypeError'],
+                    'type' => 'edge_case',
+                    'priority' => 3,
+                    'description' => "Handles empty {$param['name']} array",
+                    'test_data' => $this->generateInvalidTestData($functionData['params'], $param['name'], []),
+                    'expected_outcome' => 'Handles empty array gracefully',
+                    'assertions' => $this->suggestAssertions($functionData, 'edge_case'),
                 ];
             }
         }
         
         return $scenarios;
+    }
+
+    /**
+     * Detect validation error scenarios
+     * REMOVED - We don't test TypeError anymore, PHP handles it
+     */
+    protected function detectValidationScenarios(array $functionData, array $classContext): array
+    {
+        // Removed: TypeError tests are redundant
+        return [];
     }
 
     /**
@@ -153,16 +191,17 @@ class TestPathAnalyzer
 
     /**
      * Detect scenarios from complexity (multiple branches)
+     * Only for complex functions (complexity > 5)
      */
     protected function detectComplexityScenarios(array $functionData, array $classContext): array
     {
         $scenarios = [];
         
-        // High complexity suggests multiple edge cases
-        if ($functionData['complexity'] > 5) {
+        // Only add edge cases for truly complex functions
+        if ($functionData['complexity'] > 8) {
             $scenarios[] = [
                 'type' => 'edge_case',
-                'priority' => 3,
+                'priority' => 2,
                 'description' => "Handles edge case with boundary values",
                 'test_data' => $this->generateBoundaryTestData($functionData['params']),
                 'expected_outcome' => 'Graceful handling',
@@ -170,8 +209,8 @@ class TestPathAnalyzer
             ];
         }
         
-        // Medium complexity suggests conditional logic
-        if ($functionData['complexity'] >= 3) {
+        // Add conditional branch test for moderately complex functions
+        if ($functionData['complexity'] >= 6) {
             $scenarios[] = [
                 'type' => 'conditional',
                 'priority' => 2,
@@ -187,38 +226,12 @@ class TestPathAnalyzer
 
     /**
      * Detect nullable parameter scenarios
+     * REMOVED - Moved to detectEdgeCaseScenarios
      */
     protected function detectNullableScenarios(array $functionData, array $classContext): array
     {
-        $scenarios = [];
-        
-        foreach ($functionData['params'] as $param) {
-            // Nullable type (e.g., ?string)
-            if ($param['type'] && str_starts_with($param['type'], '?')) {
-                $scenarios[] = [
-                    'type' => 'null_case',
-                    'priority' => 3,
-                    'description' => "Handles null {$param['name']} gracefully",
-                    'test_data' => $this->generateInvalidTestData($functionData['params'], $param['name'], null),
-                    'expected_outcome' => 'Graceful null handling',
-                    'assertions' => $this->suggestAssertions($functionData, 'null_case'),
-                ];
-            }
-            
-            // Has default value
-            if ($param['default'] !== null) {
-                $scenarios[] = [
-                    'type' => 'default_value',
-                    'priority' => 3,
-                    'description' => "Uses default value for {$param['name']}",
-                    'test_data' => $this->generateTestDataWithoutParam($functionData['params'], $param['name']),
-                    'expected_outcome' => 'Default value applied',
-                    'assertions' => $this->suggestAssertions($functionData, 'default'),
-                ];
-            }
-        }
-        
-        return $scenarios;
+        // Removed: Merged into detectEdgeCaseScenarios
+        return [];
     }
 
     /**

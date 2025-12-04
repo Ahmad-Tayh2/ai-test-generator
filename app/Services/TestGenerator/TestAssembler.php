@@ -54,33 +54,65 @@ class TestAssembler
         return $this->assemblePHPUnitFromMethods($methods, $classInfo);
     }
     
+
+
+    
     /**
-     * Extract imports from LLM-generated code
-     * Aggregates all 'use' statements from all method responses
+     * Build imports from UnifiedTestContext (NOT from LLM responses)
+     * Uses pre-analyzed imports from PhpAstParser for reliability
      * 
-     * @param array $methods Array of method objects with 'method_code'
+     * HYBRID: Also scans LLM-generated methods for additional exceptions/types
+     * 
+     * @param array $context UnifiedTestContext with imports
+     * @param array $methods LLM-generated methods to scan for additional imports
      * @return array Array of unique import statements
      */
-    protected function extractImportsFromLLMResponses(array $methods): array
+    protected function buildImportsFromContext(array $context, array $methods = []): array
     {
-        $imports = [];
+        $imports = [
+            'use PHPUnit\\Framework\\TestCase;',
+        ];
         
-        foreach ($methods as $method) {
-            $code = $method['method_code'] ?? '';
-            if (empty($code)) {
-                continue;
-            }
-            
-            // Extract all 'use' statements
-            if (preg_match_all('/^\s*use\s+([^;]+);/m', $code, $matches)) {
-                foreach ($matches[1] as $import) {
-                    $import = trim($import);
-                    if (!empty($import)) {
-                        $imports[] = "use {$import};";
-                    }
+        // Add imports from UnifiedTestContext (analyzed by PhpAstParser)
+        if (isset($context['imports']) && is_array($context['imports'])) {
+            foreach ($context['imports'] as $import) {
+                $import = trim($import);
+                if (empty($import)) {
+                    continue;
                 }
+                
+                // Format import statement
+                if (!str_starts_with($import, 'use ')) {
+                    $import = "use {$import};";
+                }
+                if (!str_ends_with($import, ';')) {
+                    $import .= ';';
+                }
+                
+                $imports[] = $import;
             }
         }
+        
+        // Add class under test
+        if (isset($context['class_info']['full_name'])) {
+            $imports[] = "use {$context['class_info']['full_name']};";
+        } elseif (isset($context['file_overview']['class_name'])) {
+            $className = $context['file_overview']['class_name'];
+            $namespace = $context['class_info']['namespace'] ?? 'App';
+            $imports[] = "use {$namespace}\\{$className};";
+        }
+        
+        // Add Laravel testing imports based on metadata
+        if ($context['metadata']['has_database'] ?? false) {
+            $imports[] = 'use Illuminate\\Foundation\\Testing\\RefreshDatabase;';
+        }
+        
+        // Add common testing utilities
+        $imports[] = 'use Illuminate\\Foundation\\Testing\\WithFaker;';
+        
+        // HYBRID: Extract additional imports from LLM-generated code
+        $llmImports = $this->extractImportsFromLLMCode($methods);
+        $imports = array_merge($imports, $llmImports);
         
         // Return unique imports, sorted
         $imports = array_unique($imports);
@@ -90,8 +122,89 @@ class TestAssembler
     }
     
     /**
+     * HYBRID: Extract imports from LLM-generated test methods
+     * Scans for exception types, custom classes, etc. that LLM used
+     * 
+     * @param array $methods Array of method objects
+     * @return array Additional import statements
+     */
+    protected function extractImportsFromLLMCode(array $methods): array
+    {
+        $imports = [];
+        $allCode = '';
+        
+        // Combine all method code
+        foreach ($methods as $method) {
+            $allCode .= ($method['method_code'] ?? '') . "\n";
+        }
+        
+        if (empty($allCode)) {
+            return [];
+        }
+        
+        // Extract exception types used in expectException()
+        if (preg_match_all('/expectException\(([^:)]+)::class\)/', $allCode, $matches)) {
+            foreach ($matches[1] as $exceptionClass) {
+                $exceptionClass = trim($exceptionClass);
+                
+                // Skip if already has backslash (fully qualified)
+                if (str_contains($exceptionClass, '\\')) {
+                    continue;
+                }
+                
+                // Add backslash for built-in exceptions
+                if (in_array($exceptionClass, ['Exception', 'TypeError', 'ValueError', 'ArgumentCountError', 'InvalidArgumentException'])) {
+                    $imports[] = "use {$exceptionClass};";
+                }
+            }
+        }
+        
+        // Extract createMock() types
+        if (preg_match_all('/createMock\(([^:)]+)::class\)/', $allCode, $matches)) {
+            foreach ($matches[1] as $mockClass) {
+                $mockClass = trim($mockClass);
+                if (!str_contains($mockClass, '\\') && !empty($mockClass)) {
+                    // Assume it's in the same namespace or needs to be imported
+                    // Skip - we'll get these from context dependencies
+                }
+            }
+        }
+        
+        return array_unique($imports);
+    }
+    
+    /**
+     * Build setUp method and traits from UnifiedTestContext
+     * Template-based approach ensures proper structure
+     * 
+     * @param array $context UnifiedTestContext
+     * @return array [traits, setupCode]
+     */
+    protected function buildSetupFromContext(array $context): array
+    {
+        $traits = [];
+        $setupLines = [];
+        
+        // Add traits based on metadata
+        if ($context['metadata']['has_database'] ?? false) {
+            $traits[] = 'use RefreshDatabase;';
+        }
+        
+        // Build setUp from suggested_setup (includes subject instantiation!)
+        if (isset($context['suggested_setup']['setup_code']) && !empty($context['suggested_setup']['setup_code'])) {
+            $setupLines[] = $context['suggested_setup']['setup_code'];
+        }
+        
+        $setupCode = !empty($setupLines) ? implode("\n        ", $setupLines) : '';
+        
+        return [$traits, $setupCode];
+    }
+    
+    /**
      * INTELLIGENT ASSEMBLY: Extract pure test methods from LLM responses
      * Handles cases where LLM returns class wrappers, nested classes, etc.
+     * 
+     * HYBRID: Also qualifies unqualified exception references
      * 
      * @param array $methods Array of method objects with 'method_code'
      * @return array Array of pure test method code strings
@@ -110,12 +223,46 @@ class TestAssembler
             // Ignore class declarations, properties, setUp, tearDown from LLM
             if (preg_match_all('/(?:\/\*\*[\s\S]*?\*\/\s*)?public\s+function\s+(test\w+)\s*\([^)]*\)[^{]*\{(?:[^{}]*|\{(?:[^{}]*|\{[^{}]*\})*\})*\}/s', $code, $matches, PREG_SET_ORDER)) {
                 foreach ($matches as $match) {
-                    $pureMethods[] = trim($match[0]);
+                    $methodCode = trim($match[0]);
+                    // HYBRID: Qualify exception references
+                    $methodCode = $this->qualifyExceptionReferences($methodCode);
+                    $pureMethods[] = $methodCode;
                 }
             }
         }
         
         return $pureMethods;
+    }
+    
+    /**
+     * HYBRID: Qualify unqualified exception class references
+     * Fixes: expectException(TypeError::class) -> expectException(\TypeError::class)
+     * 
+     * @param string $code Test method code
+     * @return string Code with qualified exception references
+     */
+    protected function qualifyExceptionReferences(string $code): string
+    {
+        // Built-in exceptions that need global namespace qualifier
+        $builtInExceptions = [
+            'Exception', 'TypeError', 'ValueError', 'ArgumentCountError',
+            'InvalidArgumentException', 'LogicException', 'RuntimeException',
+            'DomainException', 'OutOfBoundsException', 'OverflowException',
+            'RangeException', 'UnderflowException', 'BadFunctionCallException',
+            'BadMethodCallException', 'LengthException'
+        ];
+        
+        foreach ($builtInExceptions as $exception) {
+            // Replace unqualified references (not already prefixed with \)
+            // Matches: expectException(TypeError::class) but not expectException(\TypeError::class)
+            $code = preg_replace(
+                '/expectException\((?!\\\\)' . preg_quote($exception, '/') . '::class\)/',
+                'expectException(\\' . $exception . '::class)',
+                $code
+            );
+        }
+        
+        return $code;
     }
     
     /**
@@ -187,53 +334,62 @@ PHP;
 
     
     /**
-     * Assemble PHPUnit test class from individual methods
-     * INTELLIGENT VERSION: Extracts and aggregates imports from LLM responses
+     * Assemble complete test file from individual method objects
+     * TEMPLATE-FIRST APPROACH: Uses UnifiedTestContext for structure
      */
-    protected function assemblePHPUnitFromMethods(array $methods, array $contextOrClassInfo): string
+    protected function assemblePHPUnitFromMethods(array $methods, array $context): string
     {
-        // Extract pure test methods (ignore class wrappers)
+        // 1. Extract pure test methods (existing logic is OK)
         $pureMethods = $this->extractPureTestMethods($methods);
         
-        // Extract setUp if present
-        $setUp = $this->extractSetUpMethod($methods);
-        
-        // Get class info (handle both old classInfo and new UnifiedTestContext)
-        $className = $contextOrClassInfo['class_info']['name'] ?? $contextOrClassInfo['name'] ?? 'Unknown';
-        $namespace = $this->getTestNamespace($contextOrClassInfo);
-        $testClassName = $className . 'Test';
-        
-        // IMPORTANT: Extract imports from LLM responses (NOT from our context)
-        $imports = $this->extractImportsFromLLMResponses($methods);
-        
-        // Ensure essential imports are present
-        $essentialImports = [
-            'use Tests\\TestCase;',
-        ];
-        
-        // Add class under test if available
-        if (isset($contextOrClassInfo['class_info']['full_name'])) {
-            $essentialImports[] = "use {$contextOrClassInfo['class_info']['full_name']};";
-        } elseif (isset($contextOrClassInfo['full_name'])) {
-            $essentialImports[] = "use {$contextOrClassInfo['full_name']};";
+        if (empty($pureMethods)) {
+            throw new \Exception('No valid test methods extracted from LLM responses');
         }
         
-        // Merge essential imports with extracted imports
-        $imports = array_unique(array_merge($essentialImports, $imports));
-        sort($imports);
+        // 2. Build components from CONTEXT (not LLM) + HYBRID extraction from methods
+        $imports = $this->buildImportsFromContext($context, $methods);
+        list($traits, $setupCode) = $this->buildSetupFromContext($context);
         
-        // Build single clean class
+        // 3. Get class info and properties from context
+        $className = $context['class_info']['name'] ?? $context['file_overview']['class_name'] ?? 'Unknown';
+        $namespace = $this->getTestNamespace($context);
+        $testClassName = $className . 'Test';
+        $properties = $context['suggested_setup']['properties'] ?? [];
+        
+        // 4. TEMPLATE ASSEMBLY (guaranteed structure)
         $code = "<?php\n\n";
         $code .= "namespace {$namespace};\n\n";
         $code .= implode("\n", $imports) . "\n\n";
         $code .= "class {$testClassName} extends TestCase\n";
         $code .= "{\n";
         
-        if ($setUp) {
-            $code .= $this->indent($setUp, 1) . "\n\n";
+        // Add traits at class level
+        if (!empty($traits)) {
+            $code .= "    " . implode("\n    ", $traits) . "\n\n";
         }
         
-        $code .= $this->indent(implode("\n\n", $pureMethods), 1) . "\n";
+        // Add property declarations (CRITICAL!)
+        if (!empty($properties)) {
+            foreach ($properties as $property) {
+                $code .= "    {$property}\n";
+            }
+            $code .= "\n";
+        }
+        
+        // Add setUp method with proper structure
+        if (!empty($setupCode)) {
+            $code .= "    protected function setUp(): void\n";
+            $code .= "    {\n";
+            $code .= "        parent::setUp();\n";
+            $code .= "        " . str_replace("\n", "\n        ", $setupCode) . "\n";
+            $code .= "    }\n\n";
+        }
+        
+        // Add test methods
+        foreach ($pureMethods as $method) {
+            $code .= $this->indent($method, 1) . "\n\n";
+        }
+        
         $code .= "}\n";
         
         return $code;
@@ -270,27 +426,50 @@ PHP;
 
     /**
      * Assemble Pest test file from individual methods
-     * Extracts and aggregates imports from LLM responses
+     * TEMPLATE-FIRST APPROACH: Uses UnifiedTestContext for structure
      */
-    protected function assemblePestFromMethods(array $methods, array $contextOrClassInfo): string
+    protected function assemblePestFromMethods(array $methods, array $context): string
     {
+        // 1. Extract pure test methods
         $pureMethods = $this->extractPureTestMethods($methods);
         
-        // Extract imports from LLM responses
-        $imports = $this->extractImportsFromLLMResponses($methods);
-        
-        // Add class under test if available
-        if (isset($contextOrClassInfo['class_info']['full_name'])) {
-            $imports[] = "use {$contextOrClassInfo['class_info']['full_name']};";
-        } elseif (isset($contextOrClassInfo['full_name'])) {
-            $imports[] = "use {$contextOrClassInfo['full_name']};";
+        if (empty($pureMethods)) {
+            throw new \Exception('No valid test methods extracted from LLM responses');
         }
         
-        $imports = array_unique($imports);
+        // 2. Build imports from CONTEXT (not LLM) + HYBRID extraction from methods
+        $imports = $this->buildImportsFromContext($context, $methods);
+        
+        // Remove PHPUnit-specific imports for Pest
+        $imports = array_filter($imports, function($import) {
+            return !str_contains($import, 'PHPUnit\\Framework\\TestCase');
+        });
+        
+        // Add Pest-specific imports
+        $pestImports = [
+            'use function Pest\\Laravel\\{get, post, put, delete};',
+        ];
+        
+        if ($context['metadata']['has_database'] ?? false) {
+            $pestImports[] = 'use Illuminate\\Foundation\\Testing\\RefreshDatabase;';
+        }
+        
+        $imports = array_unique(array_merge($pestImports, $imports));
         sort($imports);
         
+        // 3. TEMPLATE ASSEMBLY
         $code = "<?php\n\n";
         $code .= implode("\n", $imports) . "\n\n";
+        
+        // Add beforeEach if needed
+        list($traits, $setupCode) = $this->buildSetupFromContext($context);
+        if (!empty($setupCode)) {
+            $code .= "beforeEach(function () {\n";
+            $code .= "    " . str_replace("\n", "\n    ", $setupCode) . "\n";
+            $code .= "});\n\n";
+        }
+        
+        // Add test methods
         $code .= implode("\n\n", $pureMethods) . "\n";
         
         return $code;

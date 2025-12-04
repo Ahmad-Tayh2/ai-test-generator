@@ -39,6 +39,9 @@ class UnifiedTestContext
         $parseResult = $this->parser->parse($code, $language);
         
         return [
+            // ENVIRONMENT INFO
+            'environment' => $this->detectEnvironment(),
+            
             // FILE-LEVEL CONTEXT (sent to EVERY generation)
             'file_overview' => $this->generateFileOverview($parseResult),
             
@@ -103,14 +106,14 @@ class UnifiedTestContext
     {
         $imports = [];
         
-        // Get imports from parse result
-        if (isset($parseResult['classes'][0]['imports'])) {
-            $imports = $parseResult['classes'][0]['imports'];
+        // FIX: Get imports from class_info not classes[0]
+        if (isset($parseResult['class_info']['imports'])) {
+            $imports = $parseResult['class_info']['imports'];
         }
         
         // Add common imports based on usage patterns
-        if (isset($parseResult['classes'][0]['uses'])) {
-            foreach ($parseResult['classes'][0]['uses'] as $use) {
+        if (isset($parseResult['class_info']['uses'])) {
+            foreach ($parseResult['class_info']['uses'] as $use) {
                 $imports[] = $use['name'] ?? $use;
             }
         }
@@ -123,14 +126,13 @@ class UnifiedTestContext
      */
     protected function extractClassInfo(array $parseResult): array
     {
-        $class = $parseResult['classes'][0] ?? [];
+        // FIX: parseResult has 'class_info' not 'classes[0]'
+        $class = $parseResult['class_info'] ?? [];
         
         return [
             'name' => $class['name'] ?? 'Unknown',
             'namespace' => $class['namespace'] ?? '',
-            'full_name' => isset($class['namespace']) && $class['namespace'] 
-                ? $class['namespace'] . '\\' . ($class['name'] ?? 'Unknown')
-                : ($class['name'] ?? 'Unknown'),
+            'full_name' => $class['full_name'] ?? ($class['name'] ?? 'Unknown'),
             'extends' => $class['extends'] ?? null,
             'implements' => $class['implements'] ?? [],
             'traits' => $class['traits'] ?? [],
@@ -145,7 +147,8 @@ class UnifiedTestContext
     protected function extractDependencies(array $parseResult): array
     {
         $dependencies = [];
-        $class = $parseResult['classes'][0] ?? [];
+        // FIX: Use class_info not classes[0]
+        $class = $parseResult['class_info'] ?? [];
         
         // Extract from constructor parameters
         if (isset($class['constructor_params'])) {
@@ -173,26 +176,39 @@ class UnifiedTestContext
      */
     protected function generateSuggestedSetup(array $parseResult): array
     {
-        $class = $parseResult['classes'][0] ?? [];
+        // FIX: Use class_info not classes[0]
+        $class = $parseResult['class_info'] ?? [];
         $className = $class['name'] ?? 'Unknown';
         $dependencies = $this->extractDependencies($parseResult);
         
         $properties = [];
         $setupLines = [];
         
-        // Generate properties for dependencies
+        // Generate properties for dependencies (with type hints)
         foreach ($dependencies as $name => $type) {
-            $properties[] = "private \${$name};";
+            $properties[] = "private {$type} \${$name};";
             $setupLines[] = "\$this->{$name} = \$this->createMock({$type}::class);";
         }
         
-        // Add subject under test
-        $properties[] = "private \${$this->camelCase($className)};";
+        // Add subject under test with type hint (FIX: actually instantiate it!)
+        $subjectVar = $this->camelCase($className);
+        $properties[] = "private {$className} \${$subjectVar};";
+        
+        // FIX: Add instantiation in setUp
+        if (!empty($dependencies)) {
+            // With dependencies: pass mocks to constructor
+            $constructorArgs = implode(', ', array_map(fn($n) => "\$this->{$n}", array_keys($dependencies)));
+            $setupLines[] = "\$this->{$subjectVar} = new {$className}({$constructorArgs});";
+        } else {
+            // Without dependencies: simple instantiation
+            $setupLines[] = "\$this->{$subjectVar} = new {$className}();";
+        }
         
         return [
             'properties' => $properties,
             'setup_code' => implode("\n        ", $setupLines),
             'needs_mocking' => !empty($dependencies),
+            'subject_var' => $subjectVar,  // NEW: Subject variable name for prompts
         ];
     }
     
@@ -223,6 +239,8 @@ class UnifiedTestContext
                 'is_static' => $function['is_static'] ?? false,
                 'complexity' => $function['complexity'] ?? 1,
                 'signature' => $this->buildSignature($function),
+                'body' => $function['body'] ?? '', // Include full implementation
+                'docblock' => $function['docblock'] ?? '', // Include documentation
             ];
         }
         
@@ -380,5 +398,43 @@ class UnifiedTestContext
     protected function camelCase(string $string): string
     {
         return lcfirst(str_replace(' ', '', ucwords(str_replace('_', ' ', $string))));
+    }
+    
+    /**
+     * Detect user's environment versions
+     */
+    protected function detectEnvironment(): array
+    {
+        $env = [
+            'php_version' => PHP_VERSION,
+            'php_major_minor' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
+        ];
+        
+        // Detect PHPUnit version
+        if (class_exists('PHPUnit\\Runner\\Version')) {
+            try {
+                $env['phpunit_version'] = \PHPUnit\Runner\Version::id();
+            } catch (\Throwable $e) {
+                $env['phpunit_version'] = 'unknown';
+            }
+        }
+        
+        // Detect Laravel version
+        if (class_exists('Illuminate\\Foundation\\Application')) {
+            $env['laravel_version'] = app()->version();
+        }
+        
+        // Detect Mockery version
+        if (class_exists('Mockery')) {
+            $env['mockery_available'] = true;
+        }
+        
+        // Detect PHPUnit major version for API compatibility
+        if (isset($env['phpunit_version'])) {
+            preg_match('/^(\d+)\./', $env['phpunit_version'], $matches);
+            $env['phpunit_major'] = isset($matches[1]) ? (int)$matches[1] : null;
+        }
+        
+        return $env;
     }
 }
