@@ -241,7 +241,7 @@ $dependencies = $parser->extractDependencies($ast);
 
 **Testing**:
 
--   Parse `example_UserController.php`
+-   Parse `examples/UserController.php`
 -   Extract all functions
 -   Verify complexity calculation
 

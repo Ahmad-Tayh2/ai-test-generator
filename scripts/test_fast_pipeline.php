@@ -8,13 +8,13 @@
  * Verifies: parsing → analysis → generation → validation → assembly
  */
 
-require __DIR__ . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 
 use App\Services\TestGenerator\FastPipelineOrchestrator;
 use Illuminate\Support\Facades\App;
 
 // Bootstrap Laravel
-$app = require_once __DIR__ . '/bootstrap/app.php';
+$app = require_once __DIR__ . '/../bootstrap/app.php';
 $app->make('Illuminate\Contracts\Console\Kernel')->bootstrap();
 
 echo "\n" . str_repeat('=', 80) . "\n";
@@ -46,7 +46,7 @@ if (!$readiness['ready']) {
 echo "\n";
 
 // Test with example controller
-$testFile = __DIR__ . '/example_UserController.php';
+$testFile = __DIR__ . '/../examples/UserController.php';
 
 if (!file_exists($testFile)) {
     echo "❌ Test file not found: {$testFile}\n";
@@ -57,7 +57,7 @@ $sourceCode = file_get_contents($testFile);
 $fileSize = strlen($sourceCode);
 $lineCount = substr_count($sourceCode, "\n") + 1;
 
-echo "📄 Test File: example_UserController.php\n";
+echo "📄 Test File: examples/UserController.php\n";
 echo "  - Size: " . number_format($fileSize) . " bytes\n";
 echo "  - Lines: {$lineCount}\n";
 echo "\n";
